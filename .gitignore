@@ -1,0 +1,7 @@
+# clasp (Apps Script 명령줄 도구) 설정·인증 — 저장소에 넣지 않는다
+.clasp.json
+.clasprc.json
+
+node_modules/
+.DS_Store
+Thumbs.db
