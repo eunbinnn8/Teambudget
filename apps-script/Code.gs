@@ -8,6 +8,8 @@
  * - "실행: 나 / 액세스: 모든 사용자"로 배포하므로 웹앱 주소를 아는 사람은 누구나 읽고 쓸 수 있다.
  * - 그래서 가상 데이터만 쓴다. 실제 예산·개인정보를 넣지 않는다.
  * - 페이지에 넣는 비밀번호는 브라우저에서 보이므로 보안이 아니다.
+ *   그래서 로그인 비밀번호는 스크립트 속성 TEAM_PASSWORD 에만 두고 서버에서만 확인한다. 이 파일에 쓰지 않는다.
+ * - 로그인은 쓰기(등록·수정·삭제)만 막는다. 조회는 누구나 가능하다.
  */
 
 // ===== 상수 =====
@@ -99,8 +101,14 @@ var ROUTES = {
   create: apiCreate_,
   update: apiUpdate_,
   delete: apiDelete_,
-  history: apiHistory_
+  history: apiHistory_,
+  login: apiLogin_,
+  logout: apiLogout_,
+  session: apiSession_
 };
+
+// 로그인(토큰)이 필요한 작업
+var WRITE_ACTIONS = { create: true, update: true, delete: true };
 
 /** 동작 확인용. 브라우저 주소창에 웹앱 주소를 열면 alive 가 보인다. */
 function doGet(e) {
@@ -122,6 +130,7 @@ function doPost(e) {
     return json_(fail_('UNKNOWN_ACTION', '알 수 없는 작업입니다: ' + String(req.action)));
   }
   try {
+    if (WRITE_ACTIONS[req.action]) requireSession_(req.token);
     var result = handler(req);
     return json_({ ok: true, data: result.data, warnings: result.warnings || [] });
   } catch (err) {
@@ -337,6 +346,75 @@ function apiHistory_(req) {
     });
   }
   return { data: out };
+}
+
+// ===== 10단계: 로그인 (팀 공용 비밀번호) =====
+// 비밀번호: 스크립트 속성 TEAM_PASSWORD (편집기 ⚙️ 프로젝트 설정 → 스크립트 속성). 코드·저장소에 넣지 않는다.
+// 세션: 무작위 토큰을 CacheService 에 TTL 동안 보관.
+
+var AUTH = {
+  PROP: 'TEAM_PASSWORD',
+  TTL_SEC: 21600,        // 6시간 (CacheService 최대값)
+  FAIL_MAX: 20,          // 이 횟수만큼 틀리면
+  FAIL_WINDOW_SEC: 600,  // 10분 동안 로그인 잠금
+  FAIL_DELAY_MS: 1000    // 틀릴 때마다 응답 지연
+};
+
+/** login: 비밀번호가 맞으면 세션 토큰 발급 */
+function apiLogin_(req) {
+  var expected = PropertiesService.getScriptProperties().getProperty(AUTH.PROP);
+  if (!expected) {
+    throw apiError_('AUTH_NOT_CONFIGURED', '로그인 비밀번호가 아직 설정되지 않았습니다. 관리자에게 문의하세요.');
+  }
+  var cache = CacheService.getScriptCache();
+  var fails = parseInt(cache.get('auth:fails'), 10) || 0;
+  if (fails >= AUTH.FAIL_MAX) {
+    throw apiError_('AUTH_LOCKED', '로그인 실패가 많아 잠시 막혔습니다. 10분 뒤 다시 시도하세요.');
+  }
+  var given = req.password === undefined || req.password === null ? '' : String(req.password);
+  if (!given || !sameSecret_(given, expected)) {
+    cache.put('auth:fails', String(fails + 1), AUTH.FAIL_WINDOW_SEC);
+    Utilities.sleep(AUTH.FAIL_DELAY_MS);
+    throw apiError_('AUTH_FAILED', '비밀번호가 맞지 않습니다.');
+  }
+  var token = Utilities.getUuid();
+  cache.put('sess:' + token, '1', AUTH.TTL_SEC);
+  return { data: { token: token, expiresInSec: AUTH.TTL_SEC } };
+}
+
+/** logout: 토큰 폐기 */
+function apiLogout_(req) {
+  var token = str_(req.token);
+  if (isTokenShape_(token)) CacheService.getScriptCache().remove('sess:' + token);
+  return { data: true };
+}
+
+/** session: 화면이 저장해 둔 토큰이 아직 유효한지 */
+function apiSession_(req) {
+  return { data: { valid: isValidSession_(str_(req.token)) } };
+}
+
+function requireSession_(token) {
+  if (!isValidSession_(str_(token))) {
+    throw apiError_('AUTH_REQUIRED', '로그인이 필요합니다. (만료되었으면 다시 로그인하세요)');
+  }
+}
+
+function isValidSession_(token) {
+  return isTokenShape_(token) && CacheService.getScriptCache().get('sess:' + token) !== null;
+}
+
+function isTokenShape_(t) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t);
+}
+
+/** 두 문자열을 SHA-256 다이제스트로 바꿔 끝까지 비교 (길이·앞부분 일치로 시간 차이가 나지 않게) */
+function sameSecret_(a, b) {
+  var da = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, a, Utilities.Charset.UTF_8);
+  var db = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, b, Utilities.Charset.UTF_8);
+  var diff = 0;
+  for (var i = 0; i < da.length; i++) diff |= (da[i] ^ db[i]);
+  return diff === 0;
 }
 
 // ===== 쓰기 도우미 =====

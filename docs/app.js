@@ -7,6 +7,9 @@
 
   var API_URL = (window.APP_CONFIG && window.APP_CONFIG.API_URL) || '';
   var LIMIT = { AMOUNT_MAX: 100000000, MEMO: 200, AUTHOR: 30 };
+  // 로그인 토큰을 실어 보내는 작업 (비밀번호는 서버에서만 확인한다 — 이 파일에 비밀번호 없음)
+  var TOKEN_ACTIONS = { create: true, update: true, delete: true, logout: true, session: true };
+  var TOKEN_KEY = 'tb.token';
   var FIELD_LABEL = { date: '일자', dept: '부서', item: '항목', amount: '금액', memo: '내용', author: '작성자', status: '상태' };
 
   // ===== API =====
@@ -20,6 +23,7 @@
       throw new Error('config.js 에 웹앱 주소(API_URL)가 없습니다.');
     }
     var body = Object.assign({}, payload || {}, { action: action });
+    if (TOKEN_ACTIONS[action] && state.token) body.token = state.token;
     var res;
     try {
       res = await fetch(API_URL, {
@@ -85,7 +89,8 @@
     busy: false,
     editing: null,   // 수정 중인 지출 {id, updatedAt, ...}
     historyId: '',   // 변경이력을 볼 지출 ID ('' 이면 최근 전체)
-    rows: []
+    rows: [],
+    token: sessionStorage.getItem(TOKEN_KEY) || ''   // 탭을 닫으면 사라짐
   };
 
   function readFilter() {
@@ -94,7 +99,7 @@
 
   function setBusy(b) {
     state.busy = b;
-    ['btnSearch', 'btnReset', 'btnSave', 'btnCancel', 'btnHistoryAll'].forEach(function (id) { $(id).disabled = b; });
+    ['btnSearch', 'btnReset', 'btnSave', 'btnCancel', 'btnHistoryAll', 'btnLogin', 'btnLogout'].forEach(function (id) { $(id).disabled = b; });
     document.querySelectorAll('#listBody button').forEach(function (btn) { btn.disabled = b; });
   }
 
@@ -160,8 +165,8 @@
         el('td', null, r.author),
         el('td', { className: 'muted' }, r.updatedAt),
         el('td', { className: 'actions' }, [
-          el('button', { type: 'button', title: r.id + ' 수정', onclick: function () { startEdit(r); } }, '수정'),
-          el('button', { type: 'button', className: 'danger', title: r.id + ' 삭제', onclick: function () { removeRow(r); } }, '삭제'),
+          state.token ? el('button', { type: 'button', title: r.id + ' 수정', onclick: function () { startEdit(r); } }, '수정') : null,
+          state.token ? el('button', { type: 'button', className: 'danger', title: r.id + ' 삭제', onclick: function () { removeRow(r); } }, '삭제') : null,
           el('button', { type: 'button', title: r.id + ' 변경이력', onclick: function () { showHistory(r.id); } }, '이력')
         ])
       ]));
@@ -356,7 +361,10 @@
       if (res.warnings.length) setStatus(doneMsg + ' ⚠ ' + res.warnings.join(' / '), 'warn');
       else setStatus(doneMsg);
     } catch (e) {
-      if (e.code === 'VALIDATION') {
+      if (e.code === 'AUTH_REQUIRED') {
+        setLoggedOut();
+        setStatus(e.message, 'error');
+      } else if (e.code === 'VALIDATION') {
         setFormMsg(e.message, true);
         setStatus('');
       } else if (e.code === 'CONFLICT' || e.code === 'ALREADY_DELETED' || e.code === 'NOT_FOUND') {
@@ -383,11 +391,66 @@
       await loadAll();
       setStatus(r.id + ' 삭제했습니다. (시트에는 상태 "삭제"로 남습니다)');
     } catch (e) {
+      if (e.code === 'AUTH_REQUIRED') setLoggedOut();
       try { await loadAll(); } catch (ignore) { /* 아래 메시지가 더 중요 */ }
       setStatus(e.message, 'error');
     } finally {
       setBusy(false);
     }
+  }
+
+  // ===== 로그인 =====
+
+  /** 로그인 여부에 맞춰 화면을 바꾼다 */
+  function applyAuth() {
+    var on = !!state.token;
+    $('loginForm').hidden = on;
+    $('authState').hidden = !on;
+    $('btnLogout').hidden = !on;
+    $('loginHint').hidden = on;
+    $('formPanel').hidden = !on;
+    if (!on && state.editing) resetForm();
+    renderList(state.rows); // 수정·삭제 버튼 표시 여부 갱신
+  }
+
+  function setLoggedIn(token) {
+    state.token = token;
+    sessionStorage.setItem(TOKEN_KEY, token);
+    applyAuth();
+  }
+
+  function setLoggedOut() {
+    state.token = '';
+    sessionStorage.removeItem(TOKEN_KEY);
+    applyAuth();
+  }
+
+  async function login() {
+    if (state.busy) return;
+    var pw = $('loginPw').value;
+    if (!pw) { setStatus('비밀번호를 입력하세요.', 'error'); return; }
+    setBusy(true);
+    setStatus('로그인 중…');
+    try {
+      var res = await api('login', { password: pw });
+      $('loginPw').value = '';
+      setLoggedIn(res.data.token);
+      setStatus('로그인했습니다. 등록·수정·삭제를 할 수 있습니다.');
+    } catch (e) {
+      $('loginPw').select();
+      setStatus(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    if (state.busy) return;
+    setBusy(true);
+    try { await api('logout'); } catch (ignore) { /* 토큰은 어차피 화면에서 지운다 */ }
+    setLoggedOut();
+    setStatus('로그아웃했습니다.');
+    setBusy(false);
   }
 
   // ===== 시작 =====
@@ -401,6 +464,8 @@
     $('expenseForm').addEventListener('submit', function (ev) { ev.preventDefault(); save(); });
     $('btnCancel').addEventListener('click', resetForm);
     $('btnHistoryAll').addEventListener('click', function () { showHistory(''); });
+    $('loginForm').addEventListener('submit', function (ev) { ev.preventDefault(); login(); });
+    $('btnLogout').addEventListener('click', logout);
 
     setBusy(true);
     setStatus('부서·항목 목록을 불러오는 중…');
@@ -411,11 +476,17 @@
       fillSelect($('fItem'), meta.items);
       fillSelect($('eDept'), meta.depts);
       fillSelect($('eItem'), meta.items);
+      // 저장된 토큰이 아직 유효한지 확인 (만료됐으면 로그아웃 상태로)
+      if (state.token && !(await api('session')).data.valid) {
+        state.token = '';
+        sessionStorage.removeItem(TOKEN_KEY);
+      }
     } catch (e) {
       setStatus(e.message, 'error');
       return; // busy 상태 유지: 목록 없이 조회하지 않음
     }
     resetForm();
+    applyAuth();
     setBusy(false);
     search();
   }

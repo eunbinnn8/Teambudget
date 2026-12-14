@@ -26,6 +26,8 @@ docs/config.js        API_URL 한 줄
 - 응답: `{ok:true, data, warnings}` / `{ok:false, error:{code, message}}`
 - 쓰기 작업(등록·수정·삭제)은 모두 `LockService.getScriptLock()` 안에서, 변경이력 시트 기록까지 포함
 - 삭제는 상태를 `삭제`로만 바꾼다. 행을 지우지 않는다
+- 로그인: 팀 공용 비밀번호는 스크립트 속성 `TEAM_PASSWORD` 에만. `create`·`update`·`delete` 는 서버가 토큰을 확인한다(`WRITE_ACTIONS`). 조회는 토큰 없이. 비밀번호를 코드·문서·대화에 쓰지 않는다
+- 실제 비밀번호를 모르므로 "맞는 비밀번호" 경로는 모의 환경에서만 시험한다. 실제 웹앱에서는 거절 경로(토큰 없음·틀린 비밀번호)만 시험한다 — 틀린 비밀번호 시험은 잠금 횟수에 들어가니 최소로
 - 검증은 서버(`Code.gs`)가 기준. 화면 검증은 편의용
 - 화면에 값을 넣을 때 `textContent` 사용, `innerHTML` 에 데이터 넣지 않기
 - 외부 라이브러리·빌드 도구 없이 순수 HTML/JS

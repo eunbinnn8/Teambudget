@@ -55,6 +55,10 @@
     .diff { white-space: normal; }
     .diff del { color: var(--danger); }
     .diff ins { color: #1a7f37; text-decoration: none; }
+    .auth { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; font-size: .9rem; }
+    .auth form { display: flex; gap: 8px; align-items: center; }
+    #authState { font-weight: 600; }
+    .hint { color: var(--muted); font-size: .9rem; margin-top: 16px; }
   </style>
 </head>
 <body>
@@ -64,6 +68,16 @@
     ⚠ <strong>가상 데이터 전용</strong> 연습 페이지입니다. 로그인이 없어 주소를 아는 누구나 읽고 쓸 수 있으니
     실제 예산·개인정보를 입력하지 마세요.
   </p>
+
+  <div class="auth">
+    <form id="loginForm">
+      <label for="loginPw">팀 비밀번호</label>
+      <input type="password" id="loginPw" autocomplete="current-password" required>
+      <button type="submit" id="btnLogin">로그인</button>
+    </form>
+    <span id="authState" hidden>🔓 로그인됨</span>
+    <button type="button" id="btnLogout" hidden>로그아웃</button>
+  </div>
 
   <form id="filterForm" class="filters">
     <label>부서
@@ -83,7 +97,9 @@
   </form>
   <div id="status" role="status" aria-live="polite"></div>
 
-  <section id="formPanel" class="panel">
+  <p id="loginHint" class="hint">조회는 누구나 할 수 있습니다. 등록·수정·삭제는 로그인 후에 할 수 있습니다.</p>
+
+  <section id="formPanel" class="panel" hidden>
     <h2 id="formTitle">지출 등록</h2>
     <form id="expenseForm" novalidate>
       <div class="form-grid">
